@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { validateVrcRequest } from '@/lib/vrcAuth'
 
 // Cache 5 minutos
 let _cache: { data: string; expiresAt: number } | null = null
@@ -44,10 +45,9 @@ async function getNamesWithRole(roleId: string): Promise<string[]> {
 }
 
 export async function GET(req: NextRequest) {
-  const key = req.nextUrl.searchParams.get('key')
-  if (!key || key !== process.env.VRC_LIST_API_KEY) {
-    return new NextResponse('Unauthorized', { status: 401 })
-  }
+  // Valida chave + rate limit (dual-key para rotação)
+  const denied = validateVrcRequest(req)
+  if (denied) return denied
 
   if (_cache && Date.now() < _cache.expiresAt) {
     return new NextResponse(_cache.data, {

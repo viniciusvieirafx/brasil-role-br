@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createHmac } from 'crypto'
 import { kvGet, kvSet } from '@/lib/kv'
 import { sendDiscordDMEmbed } from '@/lib/discord-dm'
 
@@ -187,10 +188,66 @@ function parseRef(ref: string) {
   return null
 }
 
+/* ── Validação HMAC do Mercado Pago ───────────────── */
+
+function verifyMPSignature(req: NextRequest, rawBody: string): boolean {
+  const secret = process.env.MP_WEBHOOK_SECRET
+  if (!secret) {
+    // Se o segredo não está configurado, loga aviso mas aceita (para não quebrar em dev)
+    console.warn('[webhook] MP_WEBHOOK_SECRET não configurado — assinatura não verificada')
+    return true
+  }
+
+  const xSignature = req.headers.get('x-signature')
+  const xRequestId = req.headers.get('x-request-id')
+  if (!xSignature || !xRequestId) return false
+
+  // Formato: ts=<timestamp>,v1=<hmac>
+  const parts: Record<string, string> = {}
+  for (const part of xSignature.split(',')) {
+    const [k, ...v] = part.split('=')
+    if (k && v.length) parts[k.trim()] = v.join('=').trim()
+  }
+
+  const ts = parts['ts']
+  const v1 = parts['v1']
+  if (!ts || !v1) return false
+
+  // Monta o manifest conforme documentação do MP
+  // Para webhooks de notificação: id:{data.id};request-id:{x-request-id};ts:{ts};
+  let dataId = ''
+  try {
+    const body = JSON.parse(rawBody)
+    dataId = body?.data?.id?.toString() ?? ''
+  } catch { /* ignora */ }
+
+  const manifest = `id:${dataId};request-id:${xRequestId};ts:${ts};`
+  const expected = createHmac('sha256', secret).update(manifest).digest('hex')
+
+  // Comparação em tempo constante
+  if (expected.length !== v1.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ v1.charCodeAt(i)
+  return diff === 0
+}
+
 /* ── Handler principal ─────────────────────────────── */
 
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const rawBody = await req.text()
+
+  // Valida assinatura HMAC do Mercado Pago
+  if (!verifyMPSignature(req, rawBody)) {
+    console.warn('[webhook] Assinatura HMAC inválida — requisição rejeitada')
+    return NextResponse.json({ error: 'Invalid signature' }, { status: 403 })
+  }
+
+  let body: any
+  try {
+    body = JSON.parse(rawBody)
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
 
   // ── Webhook de pagamento (PIX / compra única / gift / assinatura recorrente)
   if (body?.type === 'payment') {

@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { kvSet } from '@/lib/kv'
+import { verifyToken, COOKIE_NAME } from '@/lib/adminAuth'
 
 // Importa o backup dos VIPs para o Redis
 // Body: array de { id, vence, nick? }
-// Exemplo: [{ "id": "385405521215094787", "vence": "2026-06-14" }, ...]
 
 export async function POST(req: NextRequest) {
-  const key = req.nextUrl.searchParams.get('key')
-  if (!key || key !== process.env.VRC_LIST_API_KEY) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  // Apenas admin autenticado (cookie do painel /controle)
+  const token = req.cookies.get(COOKIE_NAME)?.value
+  if (!token || !verifyToken(token)) {
+    return NextResponse.json({ error: 'Unauthorized — acesso restrito ao painel admin' }, { status: 401 })
   }
 
   const roleId = process.env.DISCORD_VIP_ROLE_ID!

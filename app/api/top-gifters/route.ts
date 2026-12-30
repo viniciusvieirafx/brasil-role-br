@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { kvGet, kvKeys } from '@/lib/kv'
+import { validateVrcRequest } from '@/lib/vrcAuth'
 
 // ─── Cache em memória (5 min) ─────────────────────────────────────────────────
 let _cache: { data: string; expiresAt: number } | null = null
@@ -16,11 +17,9 @@ function computeChecksum(data: string): number {
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 export async function GET(req: NextRequest) {
-  // Valida chave secreta na query string
-  const key = req.nextUrl.searchParams.get('key')
-  if (!key || key !== process.env.VRC_LIST_API_KEY) {
-    return new NextResponse('Unauthorized', { status: 401 })
-  }
+  // Valida chave + rate limit (dual-key para rotação)
+  const denied = validateVrcRequest(req)
+  if (denied) return denied
 
   // Cache ainda válido?
   if (_cache && Date.now() < _cache.expiresAt) {
